@@ -1,0 +1,149 @@
+name: Inspect original APK
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "input/Basuki_Music_v11(2).apk"
+      - ".github/workflows/inspect-original-apk.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: basuki-apk-inspection
+  cancel-in-progress: true
+
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout private repository
+        uses: actions/checkout@v4
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Check source APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK="input/Basuki_Music_v11(2).apk"
+          if [[ ! -s "$APK" ]]; then
+            echo "::error::Original APK is missing. Upload input/Basuki_Music_v11(2).apk, then run this workflow again."
+            exit 1
+          fi
+          ACTUAL="$(sha256sum "$APK" | awk '{print $1}')"
+          EXPECTED="5393a989fd79ad816f1e6f1e075f681f798b59f84f4bbd6d6a8ac4fb5aaa2a70"
+          echo "APK SHA-256: $ACTUAL"
+          if [[ "$ACTUAL" != "$EXPECTED" ]]; then
+            echo "::error::This is not the exact original v11 APK previously inspected. Stop rather than reconstruct from an unknown build."
+            exit 1
+          fi
+          mkdir -p build/tools build/apktool build/jadx build/report
+
+      - name: Download official Apktool and JADX releases
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, urllib.request
+          repos = {
+              "apktool": "iBotPeaches/Apktool",
+              "jadx": "skylot/jadx",
+          }
+          headers = {"Accept": "application/vnd.github+json", "User-Agent": "Basuki-Music-Android-Build"}
+          for key, repo in repos.items():
+              req = urllib.request.Request(f"https://api.github.com/repos/{repo}/releases/latest", headers=headers)
+              with urllib.request.urlopen(req, timeout=30) as response:
+                  release = json.load(response)
+              assets = release.get("assets", [])
+              if key == "apktool":
+                  matches = [a for a in assets if a["name"].lower().endswith(".jar") and "apktool" in a["name"].lower()]
+              else:
+                  matches = [a for a in assets if a["name"].lower().endswith(".zip") and "jadx" in a["name"].lower()]
+              if not matches:
+                  raise SystemExit(f"No suitable {key} release asset found in {repo}")
+              selected = max(matches, key=lambda a: a["size"])
+              with open(f"build/tools/{key}.url", "w") as f:
+                  f.write(selected["browser_download_url"])
+              print(f"{key}: {release.get('tag_name')} / {selected['name']}")
+          PY
+          curl --fail --location --retry 3 "$(cat build/tools/apktool.url)" -o build/tools/apktool.jar
+          curl --fail --location --retry 3 "$(cat build/tools/jadx.url)" -o build/tools/jadx.zip
+          unzip -q build/tools/jadx.zip -d build/tools/jadx
+
+      - name: Decode APK with Apktool
+        shell: bash
+        run: |
+          set -euo pipefail
+          java -jar build/tools/apktool.jar d --force "input/Basuki_Music_v11(2).apk" -o build/apktool
+
+      - name: Decompile DEX with JADX
+        shell: bash
+        run: |
+          set -euo pipefail
+          JADX_BIN="$(find build/tools/jadx -type f -path '*/bin/jadx' | head -n 1)"
+          if [[ -z "$JADX_BIN" ]]; then
+            echo "::error::JADX launcher was not found in the downloaded release."
+            exit 1
+          fi
+          chmod +x "$JADX_BIN"
+          "$JADX_BIN" --show-bad-code -d build/jadx/sources "input/Basuki_Music_v11(2).apk" 2>&1 | tee build/report/jadx.log
+
+      - name: Create inspection report
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          import hashlib, re
+          apk = Path("input/Basuki_Music_v11(2).apk")
+          manifest = Path("build/apktool/AndroidManifest.xml")
+          text = manifest.read_text(errors="replace") if manifest.exists() else "(decoded manifest missing)"
+          lines = [
+              "# Basuki Music v11 cloud inspection",
+              "",
+              f"- APK SHA-256: {hashlib.sha256(apk.read_bytes()).hexdigest()}",
+              f"- APK size: {apk.stat().st_size} bytes",
+              "",
+              "## Manifest facts",
+              "",
+          ]
+          for pattern in [r'<manifest[^>]*', r'<application[^>]*']:
+              m = re.search(pattern, text, re.S)
+              lines.append("MANIFEST: " + (m.group(0).strip() if m else f"Not found: {pattern}"))
+          lines += ["", "## Relevant decompiled Java files", ""]
+          sources = Path("build/jadx/sources")
+          found = []
+          for name in ["AlyaServer.java", "MainActivity.java", "PlaybackService.java"]:
+              for hit in sources.rglob(name):
+                  found.append(hit)
+                  lines.append(f"- {hit} ({hit.stat().st_size} bytes)")
+          if not found:
+              lines.append("- No matching Java source files were located. Inspect the JADX log.")
+          alya = next((p for p in found if p.name == "AlyaServer.java"), None)
+          if alya:
+              lines += ["", "## AlyaServer.java excerpt", ""]
+              lines += alya.read_text(errors="replace").splitlines()[:260]
+          Path("build/report/inspection.md").write_text("\n".join(lines) + "\n")
+          PY
+          echo "Decoded asset listing:"
+          find build/apktool/assets -maxdepth 2 -type f -printf '%p %s bytes\n' 2>/dev/null | sort | tee build/report/assets.txt
+          echo "Decoded manifest debuggable declaration:"
+          grep -n 'debuggable' build/apktool/AndroidManifest.xml | tee build/report/debuggable.txt || true
+
+      - name: Upload inspection artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: basuki-v11-inspection
+          path: |
+            build/report/
+            build/apktool/AndroidManifest.xml
+            build/jadx/sources/com/alya/music/
+          if-no-files-found: warn
+          retention-days: 7
