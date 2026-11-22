@@ -148,6 +148,19 @@ jobs:
             find build/jadx/sources -type f \( -name 'AlyaServer.java' -o -name 'MainActivity.java' -o -name 'PlaybackService.java' \) -print
           } >> build/report/verification.md
 
+      - name: Generate and verify encrypted HTML assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p build/generator build/encrypted-assets
+          javac -d build/generator patch/src/com/alya/music/security/*.java
+          java -cp build/generator com.alya.music.security.BuildEncryptedHtmlFromApk \
+            input/Basuki_Music_v11.apk build/encrypted-assets
+          java -cp build/generator com.alya.music.security.VerifyEncryptedAssets \
+            input/Basuki_Music_v11.apk build/encrypted-assets \
+            | tee build/report/encrypted-html-tests.txt
+          sha256sum build/encrypted-assets/* | tee build/report/encrypted-assets-sha256.txt
+
       - name: Upload inspection artifact
         if: always()
         uses: actions/upload-artifact@v4
@@ -157,5 +170,6 @@ jobs:
             build/report/
             build/apktool/AndroidManifest.xml
             build/jadx/sources/com/alya/music/
+            build/encrypted-assets/
           if-no-files-found: warn
           retention-days: 7
