@@ -1,0 +1,17 @@
+# Android build output
+build/
+dist/
+*.aab
+*.apks
+*.idsig
+*.keystore
+*.jks
+*.p12
+*.pem
+*.key
+local.properties
+
+# Local tools and decoded source
+.tools/
+decoded/
+jadx-out/
