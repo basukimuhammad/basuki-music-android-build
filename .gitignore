@@ -15,3 +15,5 @@ local.properties
 .tools/
 decoded/
 jadx-out/
+work/
+.android-sdk/
