@@ -1,0 +1,5 @@
+entrypoint = "scripts/replit-preflight.sh"
+run = "bash scripts/replit-preflight.sh"
+
+[gitHubImport]
+requiredFiles = ["README.md", ".replit", "replit.nix"]
