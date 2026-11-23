@@ -1,0 +1,13 @@
+{
+  "name": "Basuki Music Android Build",
+  "image": "mcr.microsoft.com/devcontainers/java:1-17-bookworm",
+  "hostRequirements": { "cpus": 2, "memory": "8gb", "storage": "32gb" },
+  "remoteEnv": {
+    "ANDROID_HOME": "${containerWorkspaceFolder}/.android-sdk",
+    "ANDROID_SDK_ROOT": "${containerWorkspaceFolder}/.android-sdk",
+    "APKTOOL_JAR": "${containerWorkspaceFolder}/.tools/apktool.jar"
+  },
+  "postCreateCommand": "bash scripts/codespaces-setup.sh",
+  "shutdownAction": "stopContainer",
+  "customizations": { "vscode": { "extensions": ["vscjava.vscode-java-pack"] } }
+}
