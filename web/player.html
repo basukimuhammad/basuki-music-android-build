@@ -89,6 +89,7 @@
   .ly-tools { display:flex; gap:6px; align-items:center; justify-content:center; flex-wrap:wrap; margin:0 0 8px; }
   .ly-tools .chip { padding:5px 10px; font-size:11px; }
   .ly-off { font-size:11px; color:var(--muted); min-width:104px; text-align:center; }
+  .ly-note { font-size:11px; color:var(--muted); text-align:center; margin:-2px 0 8px; min-height:14px; }
 
   /* ---- Status + nav ---- */
   .status { text-align:center; font-size:10.5px; color:#ffd447; min-height:14px; padding:2px 18px 6px; word-break:break-word; }
@@ -184,6 +185,7 @@
             <button class="chip" id="ly-rst">Reset</button>
             <button class="chip" id="ly-hint" style="display:none"></button>
           </div>
+          <div class="ly-note" id="ly-note"></div>
           <div class="lyrics" id="lyrics"><div class="lyrics-text" id="lyrics-text"></div></div>
           <button class="btn" id="ly-copy">Salin lirik</button>
         </div>
@@ -1501,7 +1503,7 @@
   function setLyrics(arr) {
     LY = Array.isArray(arr) ? arr : [];
     lyKey = String(curVid || '') + '|' + LY.length + ':' + (LY.length ? Number(LY[0].time) + ':' + Number(LY[LY.length - 1].time) : '');
-    lySync = false; lyOffs = lyOffLoad(); lyHintSet(NaN); lyOffUi();
+    lySync = false; lyOffs = lyOffLoad(); lyHintSet(NaN); lyOffUi(); var lnote = $('ly-note'); if (lnote) lnote.textContent = '';
     lyEls = [];
     lyText.innerHTML = '';
     lyActive = -2;
@@ -1638,6 +1640,39 @@
     }
     apply();
     au.addEventListener('loadedmetadata', function() { if (tk === lyToken) apply(); }, { once: true });
+  }
+  function lySig(a) { return a.length + ':' + (a.length ? Number(a[0].time) + ':' + Number(a[a.length - 1].time) : ''); }
+  // Pilih versi lirik LRCLIB yang DURASINYA paling cocok dengan audio ini (versi yang disinkronkan pada rekaman yang sama).
+  async function lyRefine(m) {
+    var tk = lyToken, dA = lyDurSec(m, true);
+    if (!dA || dA > 900) return;                       // kompilasi panjang tidak punya satu lirik
+    var pairs = lyPairs(m), best = null, bd = 1e9;
+    for (var i = 0; i < pairs.length && tk === lyToken; i++) {
+      var us = lyUrls(pairs[i]);
+      for (var j = 0; j < us.length && tk === lyToken; j++) {
+        var r = await lyGet(us[j]);
+        if (!Array.isArray(r)) continue;
+        for (var k = 0; k < r.length; k++) {
+          var it = r[k];
+          if (!it || it.instrumental || !it.syncedLyrics || !it.duration || !lyMatch(it, pairs[i])) continue;
+          var df = Math.abs(it.duration - dA);
+          if (df < bd) { bd = df; best = it; }
+        }
+      }
+      if (best && bd <= 2.5) break;
+    }
+    if (tk !== lyToken) return;
+    var note = $('ly-note');
+    if (best && bd <= 2.5) {
+      var arr = lyParseLrc(best.syncedLyrics);
+      if (arr.length > 3 && lySig(arr) !== lySig(LY)) {
+        setLyrics(arr);
+        $('i-ly').textContent = arr.length + ' baris tersinkron (versi yang durasinya cocok: ' + (best.trackName || '?') + ', selisih ' + bd.toFixed(1) + ' dtk)';
+      }
+      if (note) note.textContent = '\u2713 Versi lirik ini cocok dengan durasi lagu (selisih ' + bd.toFixed(1).replace('.', ',') + ' dtk)';
+    } else if (best) {
+      if (note) note.textContent = 'Tidak ada versi lirik yang durasinya cocok (terdekat selisih ' + Math.round(bd) + ' dtk). Waktunya mungkin meleset.';
+    }
   }
   function lyFallback(m) {
     var tk = lyToken;
@@ -1925,6 +1960,7 @@
     AUTO = !!auto;
     st.textContent = 'Menyiapkan audio...';
     au.src = m.audioUrl;
+    var tkRef = lyToken; au.addEventListener('loadedmetadata', function() { if (tkRef === lyToken) lyRefine(m); }, { once: true });
     setMedia(m);
     coverTheme();
     vidLoadFor(curVid);
